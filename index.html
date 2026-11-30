@@ -1,0 +1,124 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Sing-Along Chords</title>
+<meta name="description" content="Sing into your mic and hear chords played along with your voice, in real time. Record video with your accompaniment.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Space+Grotesk:wght@500;700&display=swap">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%27http://www.w3.org/2000/svg%27 viewBox=%270 0 32 32%27%3E%3Crect width=%2732%27 height=%2732%27 rx=%277%27 fill=%27%2312141A%27/%3E%3Cpath d=%27M4 16h3M10 10v12M16 6v20M22 11v10M28 16h-3%27 stroke=%27%23F5B544%27 stroke-width=%272.5%27 stroke-linecap=%27round%27 fill=%27none%27/%3E%3C/svg%3E">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div class="app">
+
+<header class="top">
+  <div class="brand">
+    <svg width="32" height="32" viewBox="0 0 32 32" fill="none" stroke="#F5B544" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M4 16h3M10 10v12M16 6v20M22 11v10M28 16h-3"/></svg>
+    <span>Sing-Along Chords</span>
+  </div>
+  <div class="chips">
+    <div class="chip"><span class="muted">Key</span><strong id="chip-key" class="amber">listening…</strong><span id="chip-conf" class="muted"></span></div>
+    <div class="chip"><span class="muted">Tempo</span><strong id="chip-bpm">90 BPM</strong><span class="muted">· 4/4</span></div>
+    <div class="chip teal"><span>Use headphones</span></div>
+  </div>
+</header>
+
+<div class="cols">
+<main class="main">
+
+  <section class="card clip" aria-label="Camera and playback">
+    <div class="stage">
+      <video id="stage-video" playsinline muted></video>
+      <div id="stage-empty" class="stage-empty">
+        <svg width="44" height="44" viewBox="0 0 24 24" fill="none" stroke="#A8AEBD" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="6" width="14" height="12" rx="2"/><path d="M16 10l6-3v10l-6-3"/></svg>
+        <button id="btn-start" class="btn primary" type="button">Start: allow mic &amp; camera</button>
+        <p id="start-msg" class="muted small" role="status">Sing any tune. Chords start after one count-in bar.</p>
+      </div>
+      <div class="stage-tags">
+        <span id="tag-rec" class="tag rec" hidden><i></i><span id="rec-time">REC 00:00</span></span>
+        <span id="tag-play" class="tag play" hidden>Playback</span>
+        <span id="tag-live" class="tag" hidden>Live</span>
+        <span id="tag-beat" class="tag" hidden></span>
+      </div>
+      <div class="chord-badge" id="chord-badge" aria-live="polite" hidden>
+        <div id="chord-name" class="chord-name">–</div>
+        <div id="chord-sub" class="chord-sub"></div>
+      </div>
+    </div>
+
+    <div class="controls">
+      <button id="btn-back" class="btn" type="button" hidden>Back to live</button>
+      <button id="btn-rec" class="btn rec-btn" type="button" aria-label="Start recording"><span id="rec-icon" class="dot"></span><span id="rec-text">Record</span></button>
+      <div class="meter-wrap" id="meter-wrap">
+        <span class="muted small">Mic level</span>
+        <div class="meter" id="meter" aria-hidden="true"><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span></div>
+      </div>
+      <button id="btn-cam" class="btn pill" type="button" aria-pressed="true">Camera on</button>
+      <button id="btn-inc" class="btn pill" type="button" aria-pressed="true">Chords in recording: on</button>
+      <button id="btn-stop" class="btn pill" type="button" hidden>Stop session</button>
+    </div>
+  </section>
+
+  <section class="card pad" aria-label="Chord timeline">
+    <div class="row between wrap gap8">
+      <h2>Chord timeline</h2>
+      <span class="muted small">A new chord starts each bar, based on what you sang in the bar before</span>
+    </div>
+    <div id="timeline" class="timeline"></div>
+    <div class="sing">
+      <div>
+        <span class="muted small">You are singing</span>
+        <div id="note-now" class="note-now">–</div>
+      </div>
+      <div class="tuner-wrap">
+        <div class="tuner" aria-hidden="true"><i class="mid"></i><i id="tuner-dot" class="dot2"></i></div>
+        <div class="row between muted small"><span>flat</span><span id="cents-text">–</span><span>sharp</span></div>
+      </div>
+      <div>
+        <span class="muted small">Recent notes</span>
+        <div id="recent" class="recent">–</div>
+      </div>
+    </div>
+  </section>
+
+  <section class="card pad" aria-label="Saved takes">
+    <div class="row between wrap gap8">
+      <h2>Your takes</h2>
+      <span class="muted small">Saved in this browser only</span>
+    </div>
+    <div id="takes" class="takes"></div>
+    <p id="takes-empty" class="muted small">No takes yet. Press Record while you sing.</p>
+  </section>
+</main>
+
+<aside class="side" aria-label="Settings">
+  <section class="card pad">
+    <h2>Instrument</h2>
+    <div id="inst" class="grid3"></div>
+  </section>
+  <section class="card pad">
+    <h2>Chord style</h2>
+    <div class="field"><span class="muted small">Chord type</span><div id="seg-style" class="seg"></div></div>
+    <div class="field"><span class="muted small">Rhythm</span><div id="seg-rhythm" class="seg"></div></div>
+    <label class="field muted small">Chord volume<input id="vol" type="range" min="0" max="100" value="70"></label>
+    <label class="field muted small"><span>Tempo: <span id="bpm-label">90</span> BPM</span><input id="bpm" type="range" min="60" max="140" value="90"></label>
+    <label class="check"><input id="click" type="checkbox" checked> Metronome click (heard, not recorded)</label>
+  </section>
+  <section class="card pad">
+    <h2>Key</h2>
+    <div id="seg-key" class="seg"></div>
+    <label id="key-pick" class="field muted small" hidden>Choose key<select id="key-select"></select></label>
+    <p id="key-help" class="muted small">Listens to your last 20 seconds of singing. Tap Manual to lock a key.</p>
+  </section>
+  <section class="card tip"><strong>Use headphones.</strong> If the chords play through speakers, the mic hears them and the pitch detector gets confused.</section>
+</aside>
+</div>
+</div>
+
+<script src="engine.js"></script>
+<script src="synth.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
