@@ -12,7 +12,7 @@
     barIndex: 0, nextBar: 0, barStart: 0, barDur: 0,
     barHist: new Array(12).fill(0), keyHist: new Array(12).fill(0),
     key: null, keyR: 0, chord: null, history: [],
-    lastMidi: null, stable: 0, lastSeen: 0, recent: [],
+    lastMidi: null, lastMf: null, stable: 0, maxRms: 0, sessionStart: 0, warnedSilent: false, warnedCam: false, lastSeen: 0, recent: [],
     recorder: null, chunks: [], recStart: 0, recWall: 0, chordLog: [], recording: false
   };
   let takes = [], selectedTake = null, mode = 'idle'; // idle | live | playback
@@ -21,6 +21,7 @@
   const fmt = (s) => { s = Math.max(0, Math.floor(s)); return String(Math.floor(s / 60)).padStart(2, '0') + ':' + String(s % 60).padStart(2, '0'); };
   const flats = () => (run.key ? E.useFlatsFor(run.key) : false);
   function say(msg) { $('start-msg').textContent = msg; }
+  function status(msg) { const el = $('stage-status'); el.textContent = msg || ''; el.hidden = !msg; }
 
   /* ---------- settings UI ---------- */
   function buildOptions(container, items, key, after) {
@@ -60,7 +61,16 @@
   }
   $('vol').addEventListener('input', (e) => { cfg.volume = e.target.value / 100; if (run.master) run.master.gain.value = cfg.volume; });
   $('bpm').addEventListener('input', (e) => { cfg.bpm = +e.target.value; $('bpm-label').textContent = cfg.bpm; $('chip-bpm').textContent = cfg.bpm + ' BPM'; });
-  $('click').addEventListener('change', (e) => { cfg.click = e.target.checked; });
+  function setClick(on) {
+    cfg.click = on;
+    $('click').checked = on;
+    const b = $('btn-click');
+    b.setAttribute('aria-pressed', String(on));
+    b.textContent = on ? 'Metronome: on' : 'Metronome: off';
+    if (run.clickBus) run.clickBus.gain.value = on ? 1 : 0; // also silences clicks already scheduled
+  }
+  $('click').addEventListener('change', (e) => setClick(e.target.checked));
+  $('btn-click').addEventListener('click', () => setClick(!cfg.click));
 
   function toggleBtn(btn, key, onText, offText, after) {
     btn.addEventListener('click', () => {
@@ -100,13 +110,19 @@
     let rms = 0;
     for (let i = 0; i < run.timeBuf.length; i += 4) rms += run.timeBuf[i] * run.timeBuf[i];
     rms = Math.sqrt(rms / (run.timeBuf.length / 4));
-    const lit = Math.min(8, Math.round(rms * 40));
+    const db = rms > 0 ? 20 * Math.log10(rms) : -90;
+    const lit = Math.max(0, Math.min(8, Math.round((db + 60) / 7.5)));
+    if (rms > run.maxRms) run.maxRms = rms;
+    if (now - run.sessionStart > 3 && run.maxRms < 0.0015 && !run.warnedSilent) { run.warnedSilent = true; status('I cannot hear your microphone. Check the Microphone choice under Devices, and your computer\'s input volume.'); }
+    if (run.warnedSilent && rms > 0.004) { run.warnedSilent = false; if (!run.warnedCam) status(''); }
     Array.prototype.forEach.call($('meter').children, (s, i) => { s.className = i < lit ? (i >= 6 ? 'hot' : 'on') : ''; });
 
-    const r = E.detectPitch(run.timeBuf, run.ctx.sampleRate);
-    if (r && r.clarity > 0.8) {
+    const r = E.detectPitch(run.timeBuf, run.ctx.sampleRate, { gate: 0.002, threshold: 0.2 });
+    if (r && r.clarity > 0.68) {
       const n = E.noteInfo(r.freq, flats());
-      if (n.midi === run.lastMidi) run.stable++; else { run.lastMidi = n.midi; run.stable = 1; }
+      const mf = E.freqToMidiFloat(r.freq);
+      if (run.lastMf !== null && Math.abs(mf - run.lastMf) < 0.8) run.stable++; else run.stable = 1;
+      run.lastMf = mf; run.lastMidi = n.midi;
       if (run.stable >= 3 && run.barIndex > 0) {
         run.lastSeen = now;
         const prog = Math.min(1, Math.max(0, (now - run.barStart) / run.barDur));
@@ -122,7 +138,7 @@
         if (run.recent[run.recent.length - 1] !== n.name) { run.recent.push(n.name); if (run.recent.length > 4) run.recent.shift(); $('recent').textContent = run.recent.join(' · '); }
       }
     } else {
-      run.stable = 0;
+      run.stable = 0; run.lastMf = null;
       if (now - run.lastSeen > 0.4) { $('note-now').textContent = '–'; $('cents-text').textContent = '–'; $('tuner-dot').style.left = '50%'; }
     }
   }
@@ -132,11 +148,11 @@
     const beat = 60 / cfg.bpm, barDur = beat * 4;
     run.barDur = barDur;
     const idx = run.barIndex;
-    if (cfg.click || idx === 0) for (let b = 0; b < 4; b++) run.synth.click(t + b * beat, b === 0, run.clickBus);
+    for (let b = 0; b < 4; b++) run.synth.click(t + b * beat, b === 0, run.clickBus);
     if (idx > 0) {
       let key = run.key;
       const total = run.barHist.reduce((a, b) => a + b, 0);
-      if (!key && total > 0.15) { const e = E.estimateKey(run.barHist); key = { tonic: e.tonic, mode: e.mode }; }
+      if (!key && total > 0.4) { const e = E.estimateKey(run.barHist); key = { tonic: e.tonic, mode: e.mode }; }
       if (key) {
         const prev = run.chord ? run.chord.ch : null;
         const res = E.chooseChord(key, run.barHist, prev);
@@ -219,13 +235,19 @@
     const AC = self.AudioContext || self.webkitAudioContext;
     const ctx = new AC({ latencyHint: 'interactive' });
     await ctx.resume();
-    let stream;
+    let stream, camProblem = '';
     const audio = { echoCancellation: false, noiseSuppression: false, autoGainControl: false, channelCount: 1 };
-    try { stream = await navigator.mediaDevices.getUserMedia({ audio: audio, video: { width: { ideal: 1280 }, height: { ideal: 720 }, facingMode: 'user' } }); }
+    if ($('mic-select').value) audio.deviceId = { exact: $('mic-select').value };
+    const video = { width: { ideal: 1280 }, height: { ideal: 720 } };
+    if ($('cam-select').value) video.deviceId = { exact: $('cam-select').value }; else video.facingMode = 'user';
+    try { stream = await navigator.mediaDevices.getUserMedia({ audio: audio, video: video }); }
     catch (e) {
-      try { stream = await navigator.mediaDevices.getUserMedia({ audio: audio }); say('Camera not available, so this will be audio only.'); }
-      catch (e2) { ctx.close(); say('Microphone blocked. Allow it in the address bar, then press Start again.'); return false; }
+      try {
+        stream = await navigator.mediaDevices.getUserMedia({ audio: audio });
+        camProblem = e && e.name === 'NotAllowedError' ? 'Camera is blocked. Allow it in the address bar (camera icon), then press Stop session and Start again. Voice and chords still work.' : 'No working camera found (it may be in use by another app). Voice and chords still work.';
+      } catch (e2) { ctx.close(); say(e2 && e2.name === 'NotFoundError' ? 'No microphone found.' : 'Microphone blocked. Allow it in the address bar, then press Start again.'); return false; }
     }
+    fillDevices();
     run.ctx = ctx;
     run.micStream = stream;
     run.videoTracks = stream.getVideoTracks();
@@ -234,7 +256,7 @@
     run.master = ctx.createGain(); run.master.gain.value = cfg.volume;
     const comp = ctx.createDynamicsCompressor();
     run.master.connect(comp); comp.connect(ctx.destination);
-    run.clickBus = ctx.createGain(); run.clickBus.connect(ctx.destination);
+    run.clickBus = ctx.createGain(); run.clickBus.gain.value = cfg.click ? 1 : 0; run.clickBus.connect(ctx.destination);
     run.recDest = ctx.createMediaStreamDestination();
     run.recSend = ctx.createGain(); run.recSend.gain.value = cfg.include ? 1 : 0;
     comp.connect(run.recSend); run.recSend.connect(run.recDest);
@@ -249,7 +271,11 @@
     const v = $('stage-video');
     v.srcObject = new MediaStream(run.videoTracks);
     v.className = 'mirror'; v.muted = true; v.controls = false;
-    if (run.videoTracks.length) v.play().catch(() => {});
+    v.hidden = false;
+    v.onloadedmetadata = () => v.play().catch(() => {});
+    if (run.videoTracks.length) { v.play().catch(() => {}); run.videoTracks[0].onmute = () => { run.warnedCam = true; status('The camera is not sending a picture. Is another app using it?'); }; run.videoTracks[0].onunmute = () => { run.warnedCam = false; status(''); }; }
+    run.warnedCam = !!camProblem; run.warnedSilent = false; run.maxRms = 0; run.lastMf = null; run.sessionStart = ctx.currentTime;
+    status(camProblem);
 
     run.barIndex = 0; run.history = []; run.chord = null; run.curSnap = null; run.recent = [];
     run.barHist.fill(0); run.keyHist.fill(0);
@@ -262,7 +288,22 @@
     return true;
   }
 
+  function fillDevices() {
+    if (!navigator.mediaDevices.enumerateDevices) return;
+    navigator.mediaDevices.enumerateDevices().then((list) => {
+      [['audioinput', 'mic-select', 'Default microphone'], ['videoinput', 'cam-select', 'Default camera']].forEach(([kind, id, def]) => {
+        const el = $(id), cur = el.value;
+        el.innerHTML = '';
+        const d0 = document.createElement('option'); d0.value = ''; d0.textContent = def; el.appendChild(d0);
+        list.filter((d) => d.kind === kind && d.deviceId).forEach((d, i) => { const o = document.createElement('option'); o.value = d.deviceId; o.textContent = d.label || (kind === 'audioinput' ? 'Microphone ' : 'Camera ') + (i + 1); el.appendChild(o); });
+        el.value = cur;
+      });
+    }).catch(() => {});
+  }
+  ['mic-select', 'cam-select'].forEach((id) => $(id).addEventListener('change', async () => { if (run.ctx) { stopSession(); await startSession(); } }));
+
   function stopSession() {
+    status('');
     if (run.recording) stopRecording();
     run.timers.forEach(clearInterval); run.timers = [];
     cancelAnimationFrame(run.raf);

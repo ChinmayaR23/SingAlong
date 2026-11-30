@@ -36,6 +36,7 @@
         <button id="btn-start" class="btn primary" type="button">Start: allow mic &amp; camera</button>
         <p id="start-msg" class="muted small" role="status">Sing any tune. Chords start after one count-in bar.</p>
       </div>
+      <p id="stage-status" class="stage-status" role="status" hidden></p>
       <div class="stage-tags">
         <span id="tag-rec" class="tag rec" hidden><i></i><span id="rec-time">REC 00:00</span></span>
         <span id="tag-play" class="tag play" hidden>Playback</span>
@@ -55,6 +56,7 @@
         <span class="muted small">Mic level</span>
         <div class="meter" id="meter" aria-hidden="true"><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span></div>
       </div>
+      <button id="btn-click" class="btn pill" type="button" aria-pressed="true">Metronome: on</button>
       <button id="btn-cam" class="btn pill" type="button" aria-pressed="true">Camera on</button>
       <button id="btn-inc" class="btn pill" type="button" aria-pressed="true">Chords in recording: on</button>
       <button id="btn-stop" class="btn pill" type="button" hidden>Stop session</button>
@@ -104,13 +106,19 @@
     <div class="field"><span class="muted small">Rhythm</span><div id="seg-rhythm" class="seg"></div></div>
     <label class="field muted small">Chord volume<input id="vol" type="range" min="0" max="100" value="70"></label>
     <label class="field muted small"><span>Tempo: <span id="bpm-label">90</span> BPM</span><input id="bpm" type="range" min="60" max="140" value="90"></label>
-    <label class="check"><input id="click" type="checkbox" checked> Metronome click (heard, not recorded)</label>
+    <label class="check"><input id="click" type="checkbox" checked> Metronome click (heard, not recorded). Turn off to sing in silence; chords still follow the beat.</label>
   </section>
   <section class="card pad">
     <h2>Key</h2>
     <div id="seg-key" class="seg"></div>
     <label id="key-pick" class="field muted small" hidden>Choose key<select id="key-select"></select></label>
     <p id="key-help" class="muted small">Listens to your last 20 seconds of singing. Tap Manual to lock a key.</p>
+  </section>
+  <section class="card pad">
+    <h2>Devices</h2>
+    <label class="field muted small">Microphone<select id="mic-select"><option value="">Default microphone</option></select></label>
+    <label class="field muted small">Camera<select id="cam-select"><option value="">Default camera</option></select></label>
+    <p class="muted small">Pick the right one if the level meter stays empty or the picture is black. Changing a device restarts the session.</p>
   </section>
   <section class="card tip"><strong>Use headphones.</strong> If the chords play through speakers, the mic hears them and the pitch detector gets confused.</section>
 </aside>
