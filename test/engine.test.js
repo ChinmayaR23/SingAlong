@@ -78,3 +78,40 @@ t('voicing is sorted, in range, contains chord tones', () => {
   assert(v[0] >= 36 && v[0] <= 47 && v.every((m, i) => i === 0 || (m >= 55 && m <= 72)));
 });
 console.log(pass + ' tests passed');
+
+/* ---- Accurate mode: whole-phrase analysis on public-domain tunes ---- */
+const NN = { C: 0, D: 2, E: 4, F: 5, G: 7, A: 9, B: 11 };
+const bars = (list) => { let t = 0; const f = []; list.forEach((b) => b.split(' ').forEach((x) => { const [n, d] = x.split(':'); const dur = +(d || 1); for (let k = 0; k < dur; k += 0.05) f.push({ beat: t + k, pc: NN[n], w: 0.05 }); t += dur; })); return { f, total: t }; };
+const triOf = (ch) => [ch.root, (ch.root + (ch.quality === 'maj' ? 4 : 3)) % 12, (ch.root + 7) % 12];
+function fit(song, opts) {
+  const { f, total } = bars(song);
+  const r = E.analysePhrase(f, Object.assign({ nBars: Math.round(total / 4) }, opts));
+  let ins = 0, tot = 0;
+  f.forEach((x) => { const seg = r.segs[Math.floor(x.beat / (opts.segBeats || 4))]; tot += x.w; if (triOf(seg.chord).indexOf(x.pc) >= 0) ins += x.w; });
+  return { r, fit: ins / tot };
+}
+const TWINKLE = ['C C G G', 'A A G:2', 'F F E E', 'D D C:2', 'G G F F', 'E E D:2', 'G G F F', 'E E D:2'];
+const MARY = ['E D C D', 'E E E:2', 'D D D:2', 'E G G:2'];
+t('phrase analysis: key and chords for Twinkle', () => {
+  const a = fit(TWINKLE, {});
+  assert.strictEqual(E.keyName(a.r.key), 'C major');
+  assert.strictEqual(E.chordName(a.r.segs[0].chord, 'simple', false), 'C');
+  assert(a.fit > 0.5, 'fit ' + a.fit);
+  assert(a.r.segs.every((s) => s.alts.length >= 3 && s.alts[0] === s.chord));
+});
+t('phrase analysis: chords every 2 beats fit better', () => {
+  assert(fit(TWINKLE, { segBeats: 2 }).fit > 0.8);
+  assert.strictEqual(fit(TWINKLE, { segBeats: 2 }).r.segs.length, 16);
+});
+t('phrase analysis: a forced key is respected (Mary Had a Little Lamb)', () => {
+  const a = fit(MARY, { key: { tonic: 0, mode: 'major' } });
+  assert.strictEqual(E.keyName(a.r.key), 'C major');
+  assert(a.fit > 0.75, 'fit ' + a.fit);
+});
+t('phrase analysis: silent bars hold the chord and are flagged', () => {
+  const { f } = bars(['C C G G', 'C C G G']);
+  const r = E.analysePhrase(f, { nBars: 4 });
+  assert(r.segs[2].silent && r.segs[3].silent && r.segs[3].low);
+  assert.strictEqual(r.segs[2].chord.root, r.segs[1].chord.root);
+});
+console.log('analysis tests ok');

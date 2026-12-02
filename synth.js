@@ -150,11 +150,12 @@
     return ev;
   }
 
-  // Schedule one full bar of a chord starting at time t.
-  Synth.prototype.bar = function (inst, rhythm, midiNotes, t, beatDur, vel) {
-    const meta = INSTRUMENTS[inst] || INSTRUMENTS.piano;
-    pattern(rhythm, meta.sustained, midiNotes).forEach((e) => {
-      e.notes.forEach((m, i) => this.note(inst, m, t + e.beat * beatDur + i * e.stagger, e.dur * beatDur, vel));
+  // Schedule a chord starting at time t, lasting `beats` beats (4 = a full bar, 2 = half a bar).
+  Synth.prototype.bar = function (inst, rhythm, midiNotes, t, beatDur, vel, beats) {
+    const meta = INSTRUMENTS[inst] || INSTRUMENTS.piano, len = beats || 4;
+    pattern(rhythm, meta.sustained, midiNotes).filter((e) => e.beat < len).forEach((e) => {
+      const dur = Math.min(e.dur, len - e.beat);
+      e.notes.forEach((m, i) => this.note(inst, m, t + e.beat * beatDur + i * e.stagger, dur * beatDur, vel));
     });
   };
 

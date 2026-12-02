@@ -64,7 +64,9 @@
   }
 
   // pcw: 12 pitch-class weights. Returns {tonic, mode:'major'|'minor', r, confidence, scores}.
-  function estimateKey(pcw) {
+  // opts.majorBias: prefer a major key when its score is within this margin of a minor winner.
+  function estimateKey(pcw, opts) {
+    const bias = (opts && opts.majorBias) || 0;
     const scores = [];
     for (let t = 0; t < 12; t++) {
       const rot = new Array(12);
@@ -73,6 +75,10 @@
       scores.push({ tonic: t, mode: 'minor', r: corr(rot, MINOR) });
     }
     scores.sort((a, b) => b.r - a.r);
+    if (bias && scores[0].mode === 'minor') {
+      const m = scores.find((x) => x.mode === 'major');
+      if (m && m.r >= scores[0].r - bias) { scores.splice(scores.indexOf(m), 1); scores.unshift(m); }
+    }
     const margin = scores[0].r - scores[1].r;
     const conf = Math.max(0, Math.min(0.99, scores[0].r * (0.6 + margin * 2)));
     return { tonic: scores[0].tonic, mode: scores[0].mode, r: scores[0].r, confidence: conf, scores: scores };
@@ -122,29 +128,84 @@
 
   const GOOD_NEXT = { V: ['I', 'vi', 'i', 'VI'], IV: ['V', 'I', 'i'], I: ['IV', 'V', 'vi', 'ii'], vi: ['IV', 'V', 'ii'], i: ['iv', 'V', 'VI', 'VII'], ii: ['V'], iv: ['V', 'i'], VII: ['III', 'i'], VI: ['VII', 'V', 'i'], III: ['VI', 'iv'] };
 
-  // Choose the chord that best fits the pitch classes sung in the last bar.
+  const sameChord = (a, b) => a && b && a.root === b.root && a.quality === b.quality;
+  const transitionBonus = (prev, ch) => (!prev ? 0 : sameChord(prev, ch) ? 0.07 : (GOOD_NEXT[prev.roman] || []).indexOf(ch.roman) >= 0 ? 0.04 : 0);
+
+  // How well one chord fits a set of sung pitch classes (pcw: 12 weights, total: their sum).
+  function fitScore(ch, pcw, total) {
+    const tones = [ch.root, (ch.root + (ch.quality === 'maj' ? 4 : 3)) % 12, (ch.root + 7) % 12];
+    const wts = [1.0, 0.9, 0.8];
+    let inside = 0;
+    for (let k = 0; k < 3; k++) inside += pcw[tones[k]] * wts[k];
+    let outside = 0;
+    for (let p = 0; p < 12; p++) if (tones.indexOf(p) < 0) outside += pcw[p];
+    return inside / total - 0.45 * (outside / total) + ch.prior;
+  }
+
+  // Choose the chord that best fits the pitch classes sung in the last bar (Live mode).
   // pcw: 12 weights. prev: previous chord (from diatonicChords) or null.
   function chooseChord(key, pcw, prev) {
     let total = 0;
     for (let i = 0; i < 12; i++) total += pcw[i];
-    const cands = diatonicChords(key);
     if (total < 0.05) return { chord: null, silent: true };
     let best = null, bestScore = -1e9;
-    for (const ch of cands) {
-      const tones = [ch.root, (ch.root + (ch.quality === 'maj' ? 4 : 3)) % 12, (ch.root + 7) % 12];
-      const wts = [1.0, 0.9, 0.8];
-      let inside = 0;
-      for (let k = 0; k < 3; k++) inside += pcw[tones[k]] * wts[k];
-      let outside = 0;
-      for (let p = 0; p < 12; p++) if (tones.indexOf(p) < 0) outside += pcw[p];
-      let s = inside / total - 0.45 * (outside / total) + ch.prior;
-      if (prev) {
-        if (prev.root === ch.root && prev.quality === ch.quality) s += 0.07;
-        else if ((GOOD_NEXT[prev.roman] || []).indexOf(ch.roman) >= 0) s += 0.04;
-      }
+    for (const ch of diatonicChords(key)) {
+      const s = fitScore(ch, pcw, total) + transitionBonus(prev, ch);
       if (s > bestScore) { bestScore = s; best = ch; }
     }
     return { chord: best, silent: false, score: bestScore };
+  }
+
+  // Accurate mode: choose chords for a whole sung phrase, after hearing all of it.
+  // frames: [{beat, pc, w}] where beat = beats since the phrase started (float) and w = weight (seconds sung).
+  // opts: {nBars, segBeats (4 or 2), key (optional fixed {tonic, mode}), keyMode}
+  // Returns {key, confidence, segs: [{chord, alts: [chord...], low, silent, notes: [pc...]}]}
+  function analysePhrase(frames, opts) {
+    const segBeats = opts.segBeats || 4, nSeg = Math.round((opts.nBars * 4) / segBeats);
+    const hists = [];
+    for (let i = 0; i < nSeg; i++) hists.push(new Array(12).fill(0));
+    const all = new Array(12).fill(0);
+    frames.forEach((f) => {
+      const i = Math.floor(f.beat / segBeats);
+      if (i < 0 || i >= nSeg) return;
+      hists[i][f.pc] += f.w; all[f.pc] += f.w;
+    });
+    let key = opts.key, confidence = 1;
+    if (!key) {
+      const est = estimateKey(all, { majorBias: 0.08 });
+      key = { tonic: est.tonic, mode: est.mode }; confidence = est.confidence;
+    }
+    const cands = diatonicChords(key);
+    const totals = hists.map((h) => h.reduce((a, b) => a + b, 0));
+    const maxTotal = Math.max.apply(null, totals.concat([1e-9]));
+    // emission scores per segment (0 for segments where nothing was sung)
+    const em = hists.map((h, i) => cands.map((ch) => (totals[i] < 0.08 * maxTotal || totals[i] < 0.05 ? 0 : fitScore(ch, h, totals[i]))));
+    // Viterbi over chord choices with a bonus for sensible chord-to-chord moves
+    const C = cands.length, score = [], back = [];
+    for (let i = 0; i < nSeg; i++) {
+      score.push(new Array(C).fill(-1e9)); back.push(new Array(C).fill(0));
+      for (let c = 0; c < C; c++) {
+        if (i === 0) { score[i][c] = em[i][c] + (totals[i] < 0.05 ? cands[c].prior : 0); continue; }
+        for (let p = 0; p < C; p++) {
+          const v = score[i - 1][p] + em[i][c] + transitionBonus(cands[p], cands[c]) + (totals[i] < 0.05 ? cands[c].prior * 0.3 : 0);
+          if (v > score[i][c]) { score[i][c] = v; back[i][c] = p; }
+        }
+      }
+    }
+    let cur = 0;
+    for (let c = 1; c < C; c++) if (score[nSeg - 1][c] > score[nSeg - 1][cur]) cur = c;
+    const pick = new Array(nSeg);
+    for (let i = nSeg - 1; i >= 0; i--) { pick[i] = cur; cur = back[i][cur]; }
+    const segs = hists.map((h, i) => {
+      const order = cands.map((ch, c) => ({ ch, s: em[i][c] })).sort((a, b) => b.s - a.s);
+      const chosen = cands[pick[i]];
+      const alts = [chosen].concat(order.map((o) => o.ch).filter((ch) => !sameChord(ch, chosen))).slice(0, 4);
+      const silent = totals[i] < 0.08 * maxTotal || totals[i] < 0.05;
+      const margin = order[0].s - order[1].s;
+      const notes = h.map((w, pc) => ({ pc, w })).filter((x) => x.w > 0.15 * totals[i]).sort((a, b) => b.w - a.w).slice(0, 3).map((x) => x.pc);
+      return { chord: chosen, alts: alts, silent: silent, low: silent || margin < 0.06 || !sameChord(chosen, order[0].ch) && em[i][pick[i]] < order[0].s - 0.12, notes: notes };
+    });
+    return { key: key, confidence: confidence, segs: segs };
   }
 
   // MIDI voicing: bass note in C2..B2 plus upper voices near middle C.
@@ -166,7 +227,7 @@
     return out.sort((a, b) => a - b);
   }
 
-  const api = { detectPitch, freqToMidiFloat, midiToFreq, noteInfo, estimateKey, useFlatsFor, pcName, keyName, diatonicChords, chordIntervals, chordName, chordLong, chooseChord, voicing };
+  const api = { detectPitch, freqToMidiFloat, midiToFreq, noteInfo, estimateKey, useFlatsFor, pcName, keyName, diatonicChords, chordIntervals, chordName, chordLong, chooseChord, analysePhrase, fitScore, voicing };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.SAEngine = api;
 })(typeof self !== 'undefined' ? self : this);

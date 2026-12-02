@@ -25,3 +25,13 @@ Browsers only allow the microphone on https or localhost:
 python3 -m http.server 8000
 ```
 then open http://localhost:8000.
+
+
+## Two modes
+
+When the page opens you choose how to sing:
+
+- **Accurate (sing first)**: 1) sing a 4 or 8 bar phrase to the clicks, 2) check the chords found for each bar and swap any you don't like, 3) sing along with the chords on a loop, practise or record a video.
+- **Live (less accurate)**: chords follow your voice as you sing. The key is guessed as you go, so the first bars may be off.
+
+Metronome, instrument, chord style, rhythm, key (auto or manual) and camera can all be changed in either mode.
